@@ -1,0 +1,71 @@
+name: api
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/api/**"
+      - "docker-compose.yml"
+      - ".github/workflows/api.yml"
+  pull_request:
+    paths:
+      - "apps/api/**"
+      - "docker-compose.yml"
+      - ".github/workflows/api.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: sahayak
+          POSTGRES_PASSWORD: sahayak
+          POSTGRES_DB: sahayak_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sahayak -d sahayak_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://sahayak:sahayak@localhost:5432/sahayak_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: apps/api/pyproject.toml
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Lint
+        run: ruff check . && ruff format --check .
+      - name: Migrations apply, match the models, and roll back on Postgres
+        env:
+          SAHAYAK_DATABASE_URL: ${{ env.DATABASE_URL }}
+        run: |
+          alembic upgrade head
+          alembic check
+          alembic downgrade base
+      - name: Test on Postgres
+        env:
+          SAHAYAK_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+        run: pytest -q
+      - name: Test on SQLite
+        run: pytest -q
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the API image
+        run: docker build apps/api
